@@ -183,6 +183,10 @@ export async function onRequest(context) {
             'Referer': request.headers.get('Referer') || new URL(targetUrl).origin
         });
 
+        if (/^img\d*\.doubanio\.com$/i.test(new URL(targetUrl).hostname)) {
+            headers.set('Referer', 'https://movie.douban.com/');
+        }
+
         try {
             // 直接请求目标 URL
             logDebug(`开始直接请求: ${targetUrl}`);
@@ -195,9 +199,12 @@ export async function onRequest(context) {
                  throw new Error(`HTTP error ${response.status}: ${response.statusText}. URL: ${targetUrl}. Body: ${errorBody.substring(0, 150)}`);
             }
 
-            // 读取响应内容为文本
-            const content = await response.text();
             const contentType = response.headers.get('Content-Type') || '';
+            // 图片保留二进制流，不做 UTF-8 转换或 JSON 缓存。
+            if (/^image\//i.test(contentType)) {
+                return { image: response.body, contentType };
+            }
+            const content = await response.text();
             logDebug(`请求成功: ${targetUrl}, Content-Type: ${contentType}, 内容长度: ${content.length}`);
             return { content, contentType, responseHeaders: response.headers }; // 同时返回原始响应头
 
@@ -426,7 +433,7 @@ export async function onRequest(context) {
         logDebug(`收到代理请求: ${targetUrl}`);
 
         // --- 缓存检查 (KV) ---
-        const cacheKey = `proxy_raw:${targetUrl}`; // 使用原始内容的缓存键
+        const cacheKey = `proxy_raw_v2:${targetUrl}`; // 使用原始内容的缓存键
         let kvNamespace = null;
         try {
             kvNamespace = env.LIBRETV_PROXY_KV;
@@ -465,7 +472,16 @@ export async function onRequest(context) {
         }
 
         // --- 实际请求 ---
-        const { content, contentType, responseHeaders } = await fetchContentWithType(targetUrl);
+        const result = await fetchContentWithType(targetUrl);
+        if ('image' in result) {
+            return createResponse(result.image, 200, {
+                'Content-Type': result.contentType,
+                'Cache-Control': `public, max-age=${CACHE_TTL}`,
+                'X-Content-Type-Options': 'nosniff',
+                'Content-Security-Policy': "default-src 'none'; sandbox"
+            });
+        }
+        const { content, contentType, responseHeaders } = result;
 
         // --- 写入缓存 (KV) ---
         if (kvNamespace) {
