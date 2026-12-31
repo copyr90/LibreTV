@@ -34,7 +34,9 @@ async function searchByAPIAndKeyWord(apiId, query) {
             return [];
         }
         
-        const data = await response.json();
+        const body = await response.text();
+        if (body.trim() === '暂不支持搜索') return [];
+        const data = JSON.parse(body);
         
         if (!data || !data.list || !Array.isArray(data.list) || data.list.length === 0) {
             return [];

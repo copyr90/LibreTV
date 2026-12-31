@@ -615,7 +615,21 @@ function getCustomApiInfo(customApiIndex) {
     return customAPIs[index];
 }
 
-// 搜索功能 - 修改为支持多选API和多页结果
+// 精确片名优先，其次为前缀、包含和别名匹配。
+function rankTitleMatches(items, query) {
+    const normalize = value => String(value || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+    const key = normalize(query);
+    return items.map(item => {
+        const title = normalize(item?.vod_name);
+        const rank = title === key ? 0 : title.startsWith(key) ? 1 :
+            title.includes(key) ? 2 : normalize(item?.vod_sub).includes(key) ? 3 : 4;
+        return { item, title, rank };
+    }).filter(row => row.title && row.rank < 4)
+      .sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title, 'zh-CN') ||
+          String(a.item.source_name || '').localeCompare(String(b.item.source_name || ''), 'zh-CN'))
+      .map(row => row.item);
+}
+
 async function search() {
     // 密码保护校验
     if (window.isPasswordProtected && window.isPasswordVerified) {
@@ -658,15 +672,17 @@ async function search() {
             }
         });
 
-        // 对搜索结果进行排序：按名称优先，名称相同时按接口源排序
-        allResults.sort((a, b) => {
-            // 首先按照视频名称排序
-            const nameCompare = (a.vod_name || '').localeCompare(b.vod_name || '');
-            if (nameCompare !== 0) return nameCompare;
-            
-            // 如果名称相同，则按照来源排序
-            return (a.source_name || '').localeCompare(b.source_name || '');
-        });
+        // 处理搜索结果过滤：如果启用了黄色内容过滤，则过滤掉分类含有敏感内容的项目
+        const yellowFilterEnabled = localStorage.getItem('yellowFilterEnabled') === 'true';
+        if (yellowFilterEnabled) {
+            const banned = ['伦理片', '福利', '里番动漫', '门事件', '萝莉少女', '制服诱惑', '国产传媒', 'cosplay', '黑丝诱惑', '无码', '日本无码', '有码', '日本有码', 'SWAG', '网红主播', '色情片', '同性片', '福利视频', '福利片'];
+            allResults = allResults.filter(item => {
+                const typeName = String(item?.type_name || '');
+                return !banned.some(keyword => typeName.includes(keyword));
+            });
+        }
+
+        allResults = rankTitleMatches(allResults, query);
 
         // 更新搜索结果计数
         const searchResultsCount = document.getElementById('searchResultsCount');
@@ -718,16 +734,6 @@ async function search() {
         } catch (e) {
             console.error('更新浏览器历史失败:', e);
             // 如果更新URL失败，继续执行搜索
-        }
-
-        // 处理搜索结果过滤：如果启用了黄色内容过滤，则过滤掉分类含有敏感内容的项目
-        const yellowFilterEnabled = localStorage.getItem('yellowFilterEnabled') === 'true';
-        if (yellowFilterEnabled) {
-            const banned = ['伦理片', '福利', '里番动漫', '门事件', '萝莉少女', '制服诱惑', '国产传媒', 'cosplay', '黑丝诱惑', '无码', '日本无码', '有码', '日本有码', 'SWAG', '网红主播', '色情片', '同性片', '福利视频', '福利片'];
-            allResults = allResults.filter(item => {
-                const typeName = item.type_name || '';
-                return !banned.some(keyword => typeName.includes(keyword));
-            });
         }
 
         // 添加XSS保护，使用textContent和属性转义
